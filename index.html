@@ -100,6 +100,7 @@
   <button id="add">+ Add block</button>
   <button id="del">Delete block</button>
   <button id="print">Print</button>
+  <a href="alphabet.html"><button>✍ Write my alphabet</button></a>
   <textarea id="input" placeholder="Select a block, then type here..."></textarea>
   <div class="hint">Text / Move: drag a block, blue dot resizes, green dot rotates. Pen: draw with mouse, finger or stylus. Eraser: drag over a stroke to remove it. Changes save automatically in this browser.
     <span id="warn"></span></div>
@@ -109,6 +110,7 @@
   <div class="page" id="page"><svg id="ink" viewBox="0 0 100 141.4286" preserveAspectRatio="none"></svg><div class="margin"></div></div>
 </div>
 
+<script src="handwriting.js"></script>
 <script>
   const page = document.getElementById('page');
   const input = document.getElementById('input');
@@ -138,28 +140,8 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
-  function fillText(container, text) {
-    let n = 0;
-    const lines = text.split('\n');
-    lines.forEach((line, li) => {
-      line.split(/\s+/).filter(Boolean).forEach(w => {
-        const word = document.createElement('span');
-        word.className = 'word';
-        for (const c of w) {
-          const s = document.createElement('span');
-          s.className = 'ch';
-          s.textContent = c;
-          const r1 = rand(n * 3 + 1), r2 = rand(n * 3 + 2), r3 = rand(n * 3 + 3);
-          s.style.transform = `translateY(${((r2 - .5) * .12).toFixed(3)}em) rotate(${((r1 - .5) * 5).toFixed(2)}deg) scale(1,${(0.95 + r3 * .1).toFixed(3)})`;
-          word.appendChild(s);
-          n++;
-        }
-        container.appendChild(word);
-        container.appendChild(document.createTextNode(' '));
-      });
-      if (li < lines.length - 1) container.appendChild(document.createElement('br'));
-    });
-  }
+  // Uses the person's own written alphabet (handwriting.js), with a font for any missing letters
+  function fillText(container, text) { HW.renderText(container, text); }
 
   /* ---------- rendering ---------- */
   function style(el, b) {
@@ -387,6 +369,8 @@
 
   document.getElementById('print').onclick = () => { select(null); window.print(); };
   window.addEventListener('resize', checkBounds);
+  // Re-draw if the alphabet was changed in another tab
+  window.addEventListener('storage', e => { if (e.key === HW.KEY) { HW.reload(); renderAll(); } });
 
   load();
   setMode('select');

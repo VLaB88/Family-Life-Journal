@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Write your alphabet – Handwriting Book</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500&display=swap">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f3f0ea; color: #222; }
+  header {
+    padding: 10px 16px; background: #fff; border-bottom: 1px solid #ccc;
+    display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  }
+  header a { color: #3b7ddd; }
+  .progress { flex: 1; height: 8px; background: #e6e6e6; border-radius: 4px; min-width: 120px; }
+  .progress div { height: 100%; width: 0; background: #3b7ddd; border-radius: 4px; transition: width .2s; }
+  #count { font-size: 13px; color: #555; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 6px 0 10px; }
+  p { line-height: 1.5; }
+  .prompt { font-size: 18px; margin: 6px 0 12px; }
+  .prompt b { font-size: 26px; padding: 0 4px; }
+  .boxes { display: flex; gap: 12px; flex-wrap: wrap; }
+  .box { flex: 1 1 200px; max-width: 320px; display: flex; flex-direction: column; gap: 4px; }
+  .wide { max-width: none; flex-basis: 100%; }
+  .box svg {
+    width: 100%; aspect-ratio: 1.2; background: #fffdf7; border: 1px solid #bbb;
+    border-radius: 6px; touch-action: none; display: block; cursor: crosshair;
+  }
+  .wide svg { aspect-ratio: 7; }
+  .box .label { font-size: 13px; color: #666; display: flex; justify-content: space-between; align-items: center; }
+  .guide-tall { stroke: #9bb3d9; stroke-width: .6; stroke-dasharray: 3 3; }
+  .guide-base { stroke: #6f8fc4; stroke-width: .8; }
+  .ink { fill: none; stroke: #1b3a8a; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .nav { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; align-items: center; }
+  button { padding: 10px 16px; font-size: 15px; border-radius: 6px; border: 1px solid #999; background: #fff; cursor: pointer; }
+  button.small { padding: 3px 10px; font-size: 13px; }
+  button.primary { background: #3b7ddd; color: #fff; border-color: #3b7ddd; }
+  #msg { color: #b00020; font-size: 14px; }
+  #rotate { display: none; background: #fff3cd; padding: 8px 12px; border-radius: 6px; margin-bottom: 10px; font-size: 14px; }
+  @media (orientation: portrait) and (max-width: 700px) { #rotate { display: block; } }
+  .test {
+    background: #fffdf7; padding: 16px 20px; border: 1px solid #bbb; border-radius: 6px;
+    font-family: "Caveat", "Segoe Script", "Bradley Hand", cursive;
+    font-size: 44px; line-height: 1.02; color: #1b3a8a; min-height: 80px;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+  .row input[type=text] { padding: 8px; font-size: 15px; flex: 1 1 240px; }
+  .row input.one { flex: none; width: 60px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <a href="index.html">← Back to the book</a>
+  <div class="progress"><div id="bar"></div></div>
+  <span id="count"></span>
+</header>
+<main>
+  <div id="rotate">Tip: turn your phone sideways for wider writing boxes. Portrait works too.</div>
+  <div id="screen"></div>
+</main>
+
+<script src="handwriting.js"></script>
+<script>
+  const CHARS = [...'abcdefghijklmnopqrstuvwxyz', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...'0123456789', ...'.,?!\'"-:;()&'];
+  const NAMES = { '.': 'full stop', ',': 'comma', '?': 'question mark', '!': 'exclamation mark', "'": 'apostrophe',
+                  '"': 'quotation mark', '-': 'hyphen', ':': 'colon', ';': 'semicolon', '(': 'opening bracket',
+                  ')': 'closing bracket', '&': 'ampersand' };
+  const SENTENCE = ['The quick brown fox jumps', 'over the lazy dog'];
+  const TALL = 20, BASE = 70, CAPU = BASE - TALL;   // writing-box units
+  const NS = 'http://www.w3.org/2000/svg';
+  const screenEl = document.getElementById('screen');
+
+  let A = HW.load() || { version: 1, glyphs: {}, spacing: { letter: 0.15, word: 0.6 } };
+  let idx = 0;
+  let returnToDone = false;
+
+  const describe = c => /[a-z]/.test(c) ? `lowercase <b>${c}</b>` : /[A-Z]/.test(c) ? `capital <b>${c}</b>`
+                      : /[0-9]/.test(c) ? `number <b>${c}</b>` : `${NAMES[c]} <b>${c.replace('"', '&quot;')}</b>`;
+  const done = () => CHARS.filter(c => A.glyphs[c] && A.glyphs[c].length).length;
+
+  function updateProgress() {
+    const d = done();
+    document.getElementById('bar').style.width = (d / CHARS.length * 100) + '%';
+    document.getElementById('count').textContent = `${d} of ${CHARS.length} characters written`;
+  }
+
+  /* ---------- a writing box: baseline + tall-letter line, nothing else ---------- */
+  function makeBox(vw, vh) {
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    for (const [y, cls] of [[TALL, 'guide-tall'], [BASE, 'guide-base']]) {
+      const l = document.createElementNS(NS, 'line');
+      l.setAttribute('x1', 0); l.setAttribute('x2', vw); l.setAttribute('y1', y); l.setAttribute('y2', y);
+      l.setAttribute('class', cls);
+      svg.appendChild(l);
+    }
+    const g = document.createElementNS(NS, 'g');
+    svg.appendChild(g);
+    const box = { svg, strokes: [] };
+    let cur = null, curPath = null, pid = null;
+
+    const pt = e => {
+      const r = svg.getBoundingClientRect();
+      return [(e.clientX - r.left) / r.width * vw, (e.clientY - r.top) / r.height * vh];
+    };
+    const addPath = s => {
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('class', 'ink');
+      p.setAttribute('d', HW.pathD(s));
+      g.appendChild(p);
+      return p;
+    };
+    svg.addEventListener('pointerdown', e => {
+      if (pid !== null) return;           // ignore a second finger
+      e.preventDefault();
+      pid = e.pointerId;
+      svg.setPointerCapture(pid);
+      cur = [pt(e)];
+      curPath = addPath(cur);
+    });
+    svg.addEventListener('pointermove', e => {
+      if (e.pointerId !== pid) return;
+      const p = pt(e), l = cur[cur.length - 1];
+      if (Math.hypot(p[0] - l[0], p[1] - l[1]) < 0.6) return;
+      cur.push(p);
+      curPath.setAttribute('d', HW.pathD(cur));
+    });
+    const end = e => {
+      if (e.pointerId !== pid) return;
+      box.strokes.push(cur);
+      cur = null; pid = null;
+      document.getElementById('msg') && (document.getElementById('msg').textContent = '');
+    };
+    svg.addEventListener('pointerup', end);
+    svg.addEventListener('pointercancel', end);
+
+    box.clear = () => { box.strokes = []; g.innerHTML = ''; };
+    box.set = strokes => { box.clear(); strokes.forEach(s => { box.strokes.push(s); addPath(s); }); };
+    return box;
+  }
+
+  // Box strokes -> stored glyph (tall-letter height = 1, baseline at y = 0)
+  function normalize(strokes) {
+    let minX = Infinity, maxX = -Infinity;
+    strokes.forEach(s => s.forEach(p => { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); }));
+    const r = n => +n.toFixed(3);
+    return {
+      s: strokes.map(s => s.map(p => [r((p[0] - minX) / CAPU), r((p[1] - BASE) / CAPU)])),
+      adv: r(Math.max(0.05, (maxX - minX) / CAPU))
+    };
+  }
+  // Stored glyph -> box strokes (for redoing a letter)
+  const denormalize = g => g.s.map(s => s.map(p => [p[0] * CAPU + 12, p[1] * CAPU + BASE]));
+
+  /* ---------- screens ---------- */
+  function intro() {
+    const d = done();
+    screenEl.innerHTML = `
+      <h1>Write your alphabet</h1>
+      <p>Write each letter in your own natural style. There is no example to copy, only a baseline
+      (solid) and a tall-letter line (dashed) so your letters have a sense of scale.</p>
+      <p>You write each character three times, so the book can mix your versions and no two letters look
+      identical. Then you copy one short sentence so the book learns your spacing.
+      It takes about 5 to 10 minutes. Your progress saves as you go, and you can skip any character.</p>
+      <div class="nav">
+        <button class="primary" id="go">${d ? 'Continue' : 'Start'}</button>
+        ${d ? '<button id="review">See my handwriting</button><button id="reset">Start over</button>' : ''}
+      </div>`;
+    document.getElementById('go').onclick = () => {
+      idx = CHARS.findIndex(c => !A.glyphs[c]);
+      if (idx < 0) sentence(); else letter();
+    };
+    if (d) {
+      document.getElementById('review').onclick = finish;
+      document.getElementById('reset').onclick = () => {
+        if (!confirm('Delete all your written letters and start again?')) return;
+        A = { version: 1, glyphs: {}, spacing: { letter: 0.15, word: 0.6 } };
+        HW.save(A); updateProgress(); intro();
+      };
+    }
+  }
+
+  function letter() {
+    const c = CHARS[idx];
+    screenEl.innerHTML = `
+      <div class="prompt">Write the ${describe(c)} three times, one in each box.</div>
+      <div class="boxes" id="boxes"></div>
+      <div class="nav">
+        <button id="back">Back</button>
+        <button id="skip">Skip</button>
+        <button class="primary" id="next">Next</button>
+        <span id="msg"></span>
+      </div>`;
+    const wrap = document.getElementById('boxes');
+    const boxes = [0, 1, 2].map(i => {
+      const b = makeBox(120, 100);
+      const el = document.createElement('div');
+      el.className = 'box';
+      el.innerHTML = `<div class="label"><span>${i + 1} of 3</span><button class="small">Clear</button></div>`;
+      el.querySelector('button').onclick = b.clear;
+      el.appendChild(b.svg);
+      wrap.appendChild(el);
+      if (A.glyphs[c] && A.glyphs[c][i]) b.set(denormalize(A.glyphs[c][i]));
+      return b;
+    });
+    const advance = () => {
+      if (returnToDone) { returnToDone = false; finish(); return; }
+      idx++;
+      if (idx >= CHARS.length) sentence(); else letter();
+    };
+    document.getElementById('next').onclick = () => {
+      if (boxes.some(b => !b.strokes.length)) {
+        document.getElementById('msg').textContent = 'Please write it in all three boxes, or press Skip.';
+        return;
+      }
+      A.glyphs[c] = boxes.map(b => normalize(b.strokes));
+      HW.save(A); updateProgress();
+      advance();
+    };
+    document.getElementById('skip').onclick = advance;
+    document.getElementById('back').onclick = () => {
+      if (returnToDone) { returnToDone = false; finish(); return; }
+      if (idx === 0) intro(); else { idx--; letter(); }
+    };
+  }
+
+  // Learn spacing habits from the gaps between ink in the copied sentence
+  function measure(strokes, words) {
+    const iv = strokes.map(s => {
+      let a = Infinity, b = -Infinity;
+      s.forEach(p => { a = Math.min(a, p[0]); b = Math.max(b, p[0]); });
+      return [a, b];
+    }).sort((x, y) => x[0] - y[0]);
+    const merged = [];
+    iv.forEach(v => {
+      const l = merged[merged.length - 1];
+      if (l && v[0] <= l[1]) l[1] = Math.max(l[1], v[1]); else merged.push(v.slice());
+    });
+    const gaps = [];
+    for (let i = 1; i < merged.length; i++) gaps.push(merged[i][0] - merged[i - 1][1]);
+    gaps.sort((x, y) => y - x);
+    return { word: gaps.slice(0, words - 1), letter: gaps.slice(words - 1) };
+  }
+  const median = a => { if (!a.length) return null; const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  function sentence() {
+    screenEl.innerHTML = `
+      <div class="prompt">Now copy this sentence in your normal handwriting, the first half in the top box and the rest below.</div>
+      <p><b>${SENTENCE[0]}</b><br><b>${SENTENCE[1]}</b></p>
+      <div class="boxes" id="boxes"></div>
+      <div class="nav">
+        <button id="back">Back</button>
+        <button id="skip">Skip</button>
+        <button class="primary" id="next">Next</button>
+        <span id="msg"></span>
+      </div>`;
+    const wrap = document.getElementById('boxes');
+    const boxes = SENTENCE.map((txt, i) => {
+      const b = makeBox(700, 100);
+      const el = document.createElement('div');
+      el.className = 'box wide';
+      el.innerHTML = `<div class="label"><span>${txt}</span><button class="small">Clear</button></div>`;
+      el.querySelector('button').onclick = b.clear;
+      el.appendChild(b.svg);
+      wrap.appendChild(el);
+      return b;
+    });
+    document.getElementById('next').onclick = () => {
+      if (boxes.some(b => !b.strokes.length)) {
+        document.getElementById('msg').textContent = 'Please write both lines, or press Skip.';
+        return;
+      }
+      const wg = [], lg = [];
+      boxes.forEach((b, i) => { const m = measure(b.strokes, SENTENCE[i].split(' ').length); wg.push(...m.word); lg.push(...m.letter); });
+      const w = median(wg), l = median(lg);
+      if (w !== null) A.spacing.word = +clamp(w / CAPU, 0.25, 1.5).toFixed(3);
+      if (l !== null) A.spacing.letter = +clamp(l / CAPU, 0.03, 0.5).toFixed(3);
+      HW.save(A);
+      finish();
+    };
+    document.getElementById('skip').onclick = finish;
+    document.getElementById('back').onclick = () => { idx = CHARS.length - 1; letter(); };
+  }
+
+  function finish() {
+    HW.reload();
+    const missing = CHARS.filter(c => !A.glyphs[c]);
+    screenEl.innerHTML = `
+      <h1>Your handwriting</h1>
+      <div class="row"><input type="text" id="try" value="The quick brown fox jumps over the lazy dog. Love you!"></div>
+      <div class="test" id="test"></div>
+      <p>${missing.length ? `Not written yet (shown in the stand-in font): <b>${missing.join(' ').replace(/"/g, '&quot;')}</b>` : 'Every character is written.'}</p>
+      <div class="row">
+        Redo a character: <input type="text" class="one" id="redo" maxlength="1"> <button id="redoGo">Redo</button>
+        <button id="redoSentence">Redo the sentence</button>
+      </div>
+      <div class="nav">
+        <a href="index.html"><button class="primary">Use it in the book</button></a>
+        ${missing.length ? '<button id="cont">Write the missing ones</button>' : ''}
+      </div>`;
+    const tryEl = document.getElementById('try'), test = document.getElementById('test');
+    const draw = () => { test.innerHTML = ''; HW.renderText(test, tryEl.value); };
+    tryEl.oninput = draw;
+    draw();
+    document.getElementById('redoGo').onclick = () => {
+      const i = CHARS.indexOf(document.getElementById('redo').value);
+      if (i < 0) { alert('That character is not in the list.'); return; }
+      idx = i; returnToDone = true; letter();
+    };
+    document.getElementById('redoSentence').onclick = sentence;
+    const cont = document.getElementById('cont');
+    if (cont) cont.onclick = () => { idx = CHARS.findIndex(c => !A.glyphs[c]); returnToDone = false; letter(); };
+  }
+
+  updateProgress();
+  intro();
+</script>
+</body>
+</html>
