@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handwriting Book – prototype</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500&display=swap">
+<style>
+  :root { --ink: #1b3a8a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #d9d6cf; font-family: system-ui, sans-serif; }
+
+  .toolbar {
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    padding: 10px 16px; background: #fff; border-bottom: 1px solid #bbb;
+    position: sticky; top: 0; z-index: 10;
+  }
+  .toolbar textarea { flex: 1 1 280px; height: 64px; font: inherit; padding: 8px; }
+  .toolbar button { padding: 8px 14px; }
+  .toolbar button.on { background: #3b7ddd; color: #fff; }
+  .tools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .tools input[type=color] { width: 36px; height: 34px; padding: 0; border: 1px solid #999; }
+  .hint { font-size: 13px; color: #555; width: 100%; }
+  #warn { color: #b00020; }
+
+  .stage { display: flex; justify-content: center; padding: 20px 10px 40px; }
+
+  /* A4 page: 210 x 297 mm. 1cqw = 1% of page width = 2.1 mm. */
+  .page {
+    container-type: inline-size;
+    width: min(100%, 794px);
+    aspect-ratio: 210 / 297;
+    background-color: #fffdf7;
+    background-image: repeating-linear-gradient(
+      to bottom, transparent 0, transparent calc(4.286cqw - 1px),
+      rgba(120,150,200,.3) calc(4.286cqw - 1px), rgba(120,150,200,.3) 4.286cqw);
+    background-position: 0 7.143cqw;
+    box-shadow: 0 4px 20px rgba(0,0,0,.3);
+    position: relative;
+    overflow: hidden;
+    touch-action: none;
+  }
+  /* Print-safe margin guide (screen only) */
+  .margin {
+    position: absolute; inset: 7.143cqw; border: 1px dashed rgba(200,80,80,.35);
+    pointer-events: none;
+  }
+
+  #ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .mode-pen .page, .mode-eraser .page { cursor: crosshair; }
+  .mode-pen .block, .mode-eraser .block { pointer-events: none; }
+  .mode-pen .block.sel, .mode-eraser .block.sel { outline: none; }
+  .mode-pen .handle, .mode-eraser .handle { display: none !important; }
+
+  .block {
+    position: absolute;
+    font-family: "Caveat", "Segoe Script", "Bradley Hand", cursive;
+    color: var(--ink);
+    line-height: 1.02;
+    cursor: move;
+    user-select: none; -webkit-user-select: none;
+    touch-action: none;
+    padding: .3cqw;
+  }
+  .block.sel { outline: 1px dashed #3b7ddd; }
+  .word { display: inline-block; white-space: nowrap; }
+  .ch   { display: inline-block; }
+
+  .handle {
+    position: absolute; width: 3.2cqw; height: 3.2cqw; min-width: 16px; min-height: 16px;
+    background: #3b7ddd; border: 2px solid #fff; border-radius: 50%;
+    display: none; touch-action: none;
+  }
+  .block.sel .handle { display: block; }
+  .h-resize { right: -1.6cqw; bottom: -1.6cqw; cursor: nwse-resize; }
+  .h-rotate { left: 50%; top: -5cqw; margin-left: -1.6cqw; cursor: grab; border-radius: 50%; background: #2e9e5b; }
+
+  @page { size: A4; margin: 0; }
+  @media print {
+    body { background: none; }
+    .toolbar, .margin, .handle { display: none !important; }
+    .stage { padding: 0; }
+    .page { width: 210mm; height: 297mm; box-shadow: none; }
+    .block.sel { outline: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="tools">
+    <button id="m-select" class="on">Text / Move</button>
+    <button id="m-pen">Pen</button>
+    <button id="m-eraser">Eraser</button>
+    <input type="color" id="color" value="#1b3a8a" title="Pen colour">
+    <label>Thickness <input type="range" id="size" min="1" max="12" value="3"></label>
+    <button id="undo">Undo stroke</button>
+  </div>
+  <button id="add">+ Add block</button>
+  <button id="del">Delete block</button>
+  <button id="print">Print</button>
+  <textarea id="input" placeholder="Select a block, then type here..."></textarea>
+  <div class="hint">Text / Move: drag a block, blue dot resizes, green dot rotates. Pen: draw with mouse, finger or stylus. Eraser: drag over a stroke to remove it. Changes save automatically in this browser.
+    <span id="warn"></span></div>
+</div>
+
+<div class="stage">
+  <div class="page" id="page"><svg id="ink" viewBox="0 0 100 141.4286" preserveAspectRatio="none"></svg><div class="margin"></div></div>
+</div>
+
+<script>
+  const page = document.getElementById('page');
+  const input = document.getElementById('input');
+  const STORE = 'hwbook-prototype-v3';
+
+  let blocks = [];
+  let selected = null;
+  let nextId = 1;
+  let strokes = [];   // {id, color, width, d}  vector ink, units = % of page width
+  let mode = 'select';
+
+  /* ---------- storage (free, local to this browser) ---------- */
+  function save() { localStorage.setItem(STORE, JSON.stringify({ blocks, nextId, strokes })); }
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(STORE));
+      if (d && Array.isArray(d.blocks)) { blocks = d.blocks; nextId = d.nextId || blocks.length + 1; strokes = d.strokes || []; return; }
+    } catch (e) {}
+    blocks = [{ id: nextId++, text: 'Dear love,\n\nThe quick brown fox jumps over the lazy dog.', x: 9, y: 12, w: 60, fs: 5, rot: -2 }];
+  }
+
+  /* ---------- handwriting wobble (seeded, so it never flickers) ---------- */
+  function rand(seed) {
+    let t = seed + 0x6D2B79F5;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  function fillText(container, text) {
+    let n = 0;
+    const lines = text.split('\n');
+    lines.forEach((line, li) => {
+      line.split(/\s+/).filter(Boolean).forEach(w => {
+        const word = document.createElement('span');
+        word.className = 'word';
+        for (const c of w) {
+          const s = document.createElement('span');
+          s.className = 'ch';
+          s.textContent = c;
+          const r1 = rand(n * 3 + 1), r2 = rand(n * 3 + 2), r3 = rand(n * 3 + 3);
+          s.style.transform = `translateY(${((r2 - .5) * .12).toFixed(3)}em) rotate(${((r1 - .5) * 5).toFixed(2)}deg) scale(1,${(0.95 + r3 * .1).toFixed(3)})`;
+          word.appendChild(s);
+          n++;
+        }
+        container.appendChild(word);
+        container.appendChild(document.createTextNode(' '));
+      });
+      if (li < lines.length - 1) container.appendChild(document.createElement('br'));
+    });
+  }
+
+  /* ---------- rendering ---------- */
+  function style(el, b) {
+    el.style.left = b.x + 'cqw';
+    el.style.top = b.y + 'cqw';
+    el.style.width = b.w + 'cqw';
+    el.style.fontSize = b.fs + 'cqw';
+    el.style.transform = `rotate(${b.rot}deg)`;
+  }
+
+  function renderBlock(b) {
+    let el = page.querySelector(`[data-id="${b.id}"]`);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'block';
+      el.dataset.id = b.id;
+      page.appendChild(el);
+    }
+    el.innerHTML = '';
+    const txt = document.createElement('div');
+    fillText(txt, b.text);
+    el.appendChild(txt);
+    const hr = document.createElement('div'); hr.className = 'handle h-resize'; hr.dataset.h = 'resize';
+    const ho = document.createElement('div'); ho.className = 'handle h-rotate'; ho.dataset.h = 'rotate';
+    el.append(hr, ho);
+    style(el, b);
+    el.classList.toggle('sel', b.id === selected);
+  }
+
+  function renderAll() {
+    page.querySelectorAll('.block').forEach(e => e.remove());
+    blocks.forEach(renderBlock);
+    checkBounds();
+  }
+
+  function select(id) {
+    selected = id;
+    page.querySelectorAll('.block').forEach(e => e.classList.toggle('sel', +e.dataset.id === id));
+    const b = blocks.find(x => x.id === id);
+    input.value = b ? b.text : '';
+  }
+
+  // Warn if a block sticks out past the print-safe margin
+  function checkBounds() {
+    const p = page.getBoundingClientRect();
+    const m = p.width * 0.07143;
+    let out = false;
+    page.querySelectorAll('.block').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.left < p.left + m - 1 || r.right > p.right - m + 1 || r.top < p.top + m - 1 || r.bottom > p.bottom - m + 1) out = true;
+    });
+    document.getElementById('warn').textContent = out ? ' ⚠ A block is outside the print-safe margin.' : '';
+  }
+
+  /* ---------- interaction (pointer events: mouse, finger, stylus) ---------- */
+  let drag = null;
+  const unit = () => page.getBoundingClientRect().width / 100; // px per cqw
+
+  page.addEventListener('pointerdown', e => {
+    if (mode !== 'select') { startInk(e); return; }
+    const el = e.target.closest('.block');
+    if (!el) { select(null); return; }
+    const b = blocks.find(x => x.id === +el.dataset.id);
+    select(b.id);
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const kind = e.target.dataset.h || 'move';
+    drag = { kind, b, el, sx: e.clientX, sy: e.clientY, ox: b.x, oy: b.y, cx, cy,
+             d0: Math.hypot(e.clientX - cx, e.clientY - cy), w0: b.w, fs0: b.fs,
+             a0: Math.atan2(e.clientY - cy, e.clientX - cx), r0: b.rot };
+    page.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+
+  page.addEventListener('pointermove', e => {
+    if (ink) { moveInk(e); return; }
+    if (!drag) return;
+    const { b, el } = drag;
+    if (drag.kind === 'move') {
+      const u = unit();
+      b.x = drag.ox + (e.clientX - drag.sx) / u;
+      b.y = drag.oy + (e.clientY - drag.sy) / u;
+    } else if (drag.kind === 'resize') {
+      const k = Math.max(0.2, Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) / drag.d0);
+      b.w = drag.w0 * k;
+      b.fs = drag.fs0 * k;
+    } else if (drag.kind === 'rotate') {
+      const a = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
+      b.rot = drag.r0 + (a - drag.a0) * 180 / Math.PI;
+    }
+    style(el, b);
+    checkBounds();
+  });
+
+  const end = () => { if (ink) { endInk(); return; } if (drag) { drag = null; save(); } };
+  page.addEventListener('pointerup', end);
+  page.addEventListener('pointercancel', end);
+
+
+  /* ---------- pen drawing (vector strokes, pressure-aware) ---------- */
+  const svg = document.getElementById('ink');
+  const NS = 'http://www.w3.org/2000/svg';
+  let ink = null;
+
+  const pt = e => {
+    const r = page.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width * 100, (e.clientY - r.top) / r.width * 100];
+  };
+
+  function pathD(pts) {
+    if (pts.length === 1) return `M${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)}l0.01 0`;
+    let d = `M${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+      d += `Q${pts[i][0].toFixed(2)} ${pts[i][1].toFixed(2)} ${mx.toFixed(2)} ${my.toFixed(2)}`;
+    }
+    const l = pts[pts.length - 1];
+    return d + `L${l[0].toFixed(2)} ${l[1].toFixed(2)}`;
+  }
+
+  function drawStroke(s) {
+    let p = svg.querySelector(`[data-sid="${s.id}"]`);
+    if (!p) { p = document.createElementNS(NS, 'path'); p.dataset.sid = s.id; svg.appendChild(p); }
+    p.setAttribute('d', s.d);
+    p.setAttribute('stroke', s.color);
+    p.setAttribute('stroke-width', s.width);
+  }
+  function renderInk() { svg.innerHTML = ''; strokes.forEach(drawStroke); }
+
+  function distSeg(px, py, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const l2 = dx * dx + dy * dy;
+    let t = l2 ? ((px - a[0]) * dx + (py - a[1]) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+  }
+
+  function eraseAt(x, y) {
+    const rad = 1.6;
+    const before = strokes.length;
+    strokes = strokes.filter(s => {
+      const hit = s.pts.some((q, i) => distSeg(x, y, q, s.pts[i + 1] || q) < rad + s.width / 2);
+      if (hit) { const p = svg.querySelector(`[data-sid="${s.id}"]`); if (p) p.remove(); }
+      return !hit;
+    });
+    return strokes.length !== before;
+  }
+
+  function startInk(e) {
+    e.preventDefault();
+    page.setPointerCapture(e.pointerId);
+    const [x, y] = pt(e);
+    if (mode === 'eraser') { ink = { erase: true, changed: eraseAt(x, y) }; return; }
+    const base = +document.getElementById('size').value / 10;   // 0.1 – 1.2 units
+    ink = { s: { id: nextId++, color: document.getElementById('color').value, width: base, pts: [[x, y]], d: '' },
+            pen: e.pointerType === 'pen', pressure: [e.pressure || 0.5], base };
+    ink.s.d = pathD(ink.s.pts);
+    drawStroke(ink.s);
+  }
+
+  function moveInk(e) {
+    const [x, y] = pt(e);
+    if (ink.erase) { if (eraseAt(x, y)) ink.changed = true; return; }
+    const last = ink.s.pts[ink.s.pts.length - 1];
+    if (Math.hypot(x - last[0], y - last[1]) < 0.08) return;
+    ink.s.pts.push([x, y]);
+    ink.pressure.push(e.pressure || 0.5);
+    ink.s.d = pathD(ink.s.pts);
+    drawStroke(ink.s);
+  }
+
+  function endInk() {
+    if (ink.erase) { if (ink.changed) save(); ink = null; return; }
+    if (ink.pen) {                         // Apple Pencil / stylus: width follows average pressure
+      const avg = ink.pressure.reduce((a, b) => a + b, 0) / ink.pressure.length;
+      ink.s.width = +(ink.base * (0.5 + avg * 1.2)).toFixed(3);
+    }
+    drawStroke(ink.s);
+    strokes.push(ink.s);
+    ink = null;
+    save();
+  }
+
+  function setMode(m) {
+    mode = m;
+    document.body.classList.remove('mode-select', 'mode-pen', 'mode-eraser');
+    document.body.classList.add('mode-' + m);
+    ['select', 'pen', 'eraser'].forEach(k => document.getElementById('m-' + k).classList.toggle('on', k === m));
+  }
+  document.getElementById('m-select').onclick = () => setMode('select');
+  document.getElementById('m-pen').onclick = () => setMode('pen');
+  document.getElementById('m-eraser').onclick = () => setMode('eraser');
+  document.getElementById('undo').onclick = () => {
+    const s = strokes.pop();
+    if (s) { const p = svg.querySelector(`[data-sid="${s.id}"]`); if (p) p.remove(); save(); }
+  };
+
+  /* ---------- toolbar ---------- */
+  input.addEventListener('input', () => {
+    const b = blocks.find(x => x.id === selected);
+    if (!b) return;
+    b.text = input.value;
+    renderBlock(b);
+    checkBounds();
+    save();
+  });
+
+  document.getElementById('add').onclick = () => {
+    const b = { id: nextId++, text: 'New message', x: 20, y: 40, w: 50, fs: 5, rot: 0 };
+    blocks.push(b);
+    renderBlock(b);
+    select(b.id);
+    input.focus(); input.select();
+    save();
+  };
+
+  document.getElementById('del').onclick = () => {
+    if (selected == null) return;
+    blocks = blocks.filter(b => b.id !== selected);
+    selected = null;
+    input.value = '';
+    renderAll();
+    save();
+  };
+
+  document.getElementById('print').onclick = () => { select(null); window.print(); };
+  window.addEventListener('resize', checkBounds);
+
+  load();
+  setMode('select');
+  document.fonts.ready.then(renderAll);
+  renderAll();
+  renderInk();
+</script>
+</body>
+</html>
